@@ -385,10 +385,13 @@ class EupagoMBWAY(EupagoSettingsMixin, BasePaymentProvider):
         """Called when adding/retrying payment on the order detail page."""
         form = self.payment_form(request)
         if form.is_valid():
-            payment.info = json.dumps(
-                {"phone": normalize_phone(form.cleaned_data["phone"])}
-            )
+            phone = normalize_phone(form.cleaned_data["phone"])
+            payment.info = json.dumps({"phone": phone})
             payment.save(update_fields=["info"])
+            # Also in the session: pretix's confirm page only proceeds if
+            # payment_is_valid_session (which can't see the payment) finds it there, and
+            # otherwise sends the customer back to this form forever.
+            request.session[f"payment_{self.identifier}_phone"] = phone
             return True
         return False
 

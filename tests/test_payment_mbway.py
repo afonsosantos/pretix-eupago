@@ -3,6 +3,7 @@ import json
 import pytest
 import responses
 from django.test import RequestFactory
+from django_scopes import scopes_disabled
 from pretix.base.models import OrderPayment
 from pretix.base.payment import PaymentException
 
@@ -171,6 +172,44 @@ def test_payment_prepare_stores_phone(provider, order):
 
     assert provider.payment_prepare(request, payment) is True
     assert json.loads(payment.info) == {"phone": "912345678"}
+    assert provider.payment_is_valid_session(request) is True
+
+
+@pytest.mark.django_db
+@responses.activate
+def test_pay_from_order_page_reaches_eupago(event, order, client):
+    """
+    Paying from the order page (approved orders, retries, method changes) goes through
+    pretix's own views, which check payment_is_valid_session before execute_payment.
+    """
+    event.settings.set("eupago_api_key", "test-key")
+    event.settings.set("payment_eupago_mbway__enabled", True)
+    responses.add(
+        responses.POST,
+        MBWAY_URL["production"],
+        json={"transactionStatus": "Success", "transactionID": "abc-123"},
+    )
+    base = f"/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}"
+
+    resp = client.post(
+        f"{base}/pay/change",
+        {"payment": "eupago_mbway", "payment_eupago_mbway-phone": "912 345 678"},
+    )
+    with scopes_disabled():
+        payment = order.payments.get()
+    confirm_url = f"{base}/pay/{payment.pk}/confirm"
+    assert resp.status_code == 302
+    assert resp["Location"].endswith(confirm_url)
+
+    resp = client.get(confirm_url)
+    assert resp.status_code == 200
+    assert "912345678" in resp.content.decode()
+
+    client.post(confirm_url)
+    payment.refresh_from_db()
+    assert len(responses.calls) == 1
+    assert payment.state == OrderPayment.PAYMENT_STATE_PENDING
+    assert payment.info_data["transactionID"] == "abc-123"
 
 
 @pytest.mark.django_db

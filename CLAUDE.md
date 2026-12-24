@@ -48,8 +48,11 @@ at runtime via a setuptools entry point, the mechanism pretix uses for all exter
   - `EupagoMBWAY` — checkout form collects a phone number, validated by `validate_phone` /
     `normalize_phone` (Portuguese mobile only: 9 digits starting with 9, any spacing/punctuation, an
     optional `+351`/`00351`/`351` prefix; a foreign number is rejected rather than sent with the
-    hard-coded `countryCode: "+351"`). Also has a `payment_prepare` path for the "retry payment" flow
-    on the order page. `execute_payment` calls `mbway/create` and requires `"transactionStatus":
+    hard-coded `countryCode: "+351"`). Also has a `payment_prepare` path for paying from the order
+    page (retries, method changes, and *every* payment of an order that required approval). It must
+    store the phone in the session as well as in `payment.info`: pretix's confirm view calls
+    `payment_is_valid_session(request)` first, and without the session key it sends the customer back
+    to the form in a loop, with nothing logged. `execute_payment` calls `mbway/create` and requires `"transactionStatus":
     "Success"` plus a `transactionID` in the response — euPago refuses e.g. an unregistered number with
     a JSON error body, deliberately not caught by `raise_for_status()` so the customer is told to
     check the number. It then sets `payment.state = PAYMENT_STATE_PENDING` for the same re-entry reason
